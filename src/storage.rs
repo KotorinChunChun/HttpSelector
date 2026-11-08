@@ -671,6 +671,8 @@ mod tests {
         storage
             .save_preferences(&original, false, 10, true)
             .unwrap();
+        // 成功した保存は更新時刻を変更する。拒否直前の状態を比較基準にする。
+        let original = storage.load_all_profiles().unwrap();
         let mut changed = original.clone();
         for profile in &mut changed {
             profile.favorite = true;
