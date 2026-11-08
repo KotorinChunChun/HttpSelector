@@ -1,0 +1,13 @@
+{
+  "interruption_enabled": false,
+  "approved_domains": [],
+  "profiles": [
+    {"id": 1, "browser": "chrome", "name": "個人用", "favorite": true},
+    {"id": 2, "browser": "edge", "name": "仕事用"},
+    {"id": 3, "browser": "firefox", "name": "開発用", "available": false}
+  ],
+  "rules": [
+    {"profile_id": 3, "pattern": "https://example.com/work/*"},
+    {"profile_id": 2, "pattern": "https://example.com/work/*"}
+  ]
+}

@@ -195,16 +195,18 @@ impl<'a, H: SessionHost> Session<'a, H> {
         let Some(url) = self.url.as_ref() else {
             return Ok(Flow::Continue);
         };
-        let Some(profile) = resolve_profile(
-            &self.storage.load_all_profiles()?,
+        let profiles = self.storage.load_all_profiles()?;
+        let Some(route) = resolve_route(
+            &profiles,
             &self.storage.load_default_rules()?,
             url,
             self.interruption_enabled,
         ) else {
             return Ok(Flow::Continue);
         };
+        let profile = route.profile;
         match open_profile(
-            &profile,
+            profile,
             url,
             self.storage,
             self.integrity,
@@ -479,12 +481,19 @@ fn open_profile(
     )
 }
 
-fn resolve_profile(
-    profiles: &[Profile],
+pub struct AutomaticRoute<'a> {
+    pub profile: &'a Profile,
+    /// お気に入りへのフォールバックではNone。複数の中継ルールが同じ登録先なら先頭のID。
+    pub rule_id: Option<i64>,
+}
+
+/// 保存順のプロファイル・ルールから自動振り分け先を決める。Noneは手動選択。
+pub fn resolve_route<'a>(
+    profiles: &'a [Profile],
     rules: &[DefaultRule],
     url: &ValidatedUrl,
     interruption_enabled: bool,
-) -> Option<Profile> {
+) -> Option<AutomaticRoute<'a>> {
     if url.force_confirmation() {
         return None;
     }
@@ -494,6 +503,10 @@ fn resolve_profile(
         profiles
             .iter()
             .find(|profile| profile.id == rule.profile_id && profile.is_selectable())
+            .map(|profile| AutomaticRoute {
+                profile,
+                rule_id: Some(rule.id),
+            })
     };
     if nested_url::is_teams_link(url) {
         // 内側URLの条件を固定したルールだけで振り分け、登録先が競合すれば手動選択にする。
@@ -507,10 +520,10 @@ fn resolve_profile(
                     .is_some_and(|rule| rule.matches_teams_target(url))
             })
             .filter_map(target);
-        let profile = matches.next()?;
+        let route = matches.next()?;
         return matches
-            .all(|other| other.id == profile.id)
-            .then(|| profile.clone());
+            .all(|other| other.profile.id == route.profile.id)
+            .then_some(route);
     }
     rules
         .iter()
@@ -525,9 +538,12 @@ fn resolve_profile(
                 profiles
                     .iter()
                     .find(|profile| profile.favorite && profile.is_selectable())
+                    .map(|profile| AutomaticRoute {
+                        profile,
+                        rule_id: None,
+                    })
             }
         })
-        .cloned()
 }
 
 fn apply_detected_profiles(
@@ -607,14 +623,21 @@ mod tests {
             updated_at: 0,
         };
         assert_eq!(
-            resolve_profile(&profiles, std::slice::from_ref(&rule), &url, false)
+            resolve_route(&profiles, std::slice::from_ref(&rule), &url, false)
                 .unwrap()
+                .profile
                 .id,
             3
         );
-        assert_eq!(resolve_profile(&profiles, &[], &url, false).unwrap().id, 2);
-        assert!(resolve_profile(&profiles, &[], &url, true).is_none());
-        assert!(resolve_profile(&profiles[..1], &[], &url, false).is_none());
+        assert_eq!(
+            resolve_route(&profiles, &[], &url, false)
+                .unwrap()
+                .profile
+                .id,
+            2
+        );
+        assert!(resolve_route(&profiles, &[], &url, true).is_none());
+        assert!(resolve_route(&profiles[..1], &[], &url, false).is_none());
     }
 
     #[test]
@@ -633,7 +656,7 @@ mod tests {
             created_at: 0,
             updated_at: 0,
         };
-        assert!(resolve_profile(&profiles, std::slice::from_ref(&skip), &url, true).is_none());
+        assert!(resolve_route(&profiles, std::slice::from_ref(&skip), &url, true).is_none());
         let route = DefaultRule {
             id: 2,
             profile_id: 2,
@@ -647,19 +670,21 @@ mod tests {
             ..skip.clone()
         };
         assert_eq!(
-            resolve_profile(
+            resolve_route(
                 &profiles,
                 &[skip, legacy.clone(), route.clone()],
                 &url,
                 true
             )
             .unwrap()
+            .profile
             .id,
             1
         );
         assert_eq!(
-            resolve_profile(&profiles, &[route, legacy], &url, true)
+            resolve_route(&profiles, &[route, legacy], &url, true)
                 .unwrap()
+                .profile
                 .id,
             2
         );
@@ -681,12 +706,12 @@ mod tests {
         let forced = original.clone().with_forced_confirmation(true);
         for enabled in [true, false] {
             assert!(
-                resolve_profile(&profiles, std::slice::from_ref(&rule), &forced, enabled).is_none()
+                resolve_route(&profiles, std::slice::from_ref(&rule), &forced, enabled).is_none()
             );
-            assert!(resolve_profile(&profiles, &[], &forced, enabled).is_none());
+            assert!(resolve_route(&profiles, &[], &forced, enabled).is_none());
         }
         assert_eq!(forced.original(), original.original());
-        assert!(resolve_profile(&profiles, &[rule], &original, true).is_some());
+        assert!(resolve_route(&profiles, &[rule], &original, true).is_some());
     }
 
     #[test]
@@ -722,13 +747,14 @@ mod tests {
             let changed = wrapper("person_example_com", query);
             for interruption in [false, true] {
                 assert_eq!(
-                    resolve_profile(
+                    resolve_route(
                         &profiles,
                         std::slice::from_ref(&route),
                         &changed,
                         interruption
                     )
                     .unwrap()
+                    .profile
                     .id,
                     2
                 );
@@ -738,9 +764,9 @@ mod tests {
             profile_id: 1,
             ..route.clone()
         };
-        assert!(resolve_profile(&profiles, &[route.clone(), conflict], &initial, false).is_none());
+        assert!(resolve_route(&profiles, &[route.clone(), conflict], &initial, false).is_none());
         assert!(
-            resolve_profile(
+            resolve_route(
                 &profiles,
                 std::slice::from_ref(&route),
                 &wrapper("other_person", ""),
@@ -752,7 +778,7 @@ mod tests {
             enabled: false,
             ..route
         };
-        assert!(resolve_profile(&profiles, &[disabled], &initial, false).is_none());
+        assert!(resolve_route(&profiles, &[disabled], &initial, false).is_none());
     }
 
     #[test]
@@ -790,20 +816,21 @@ mod tests {
             ..base.clone()
         };
         assert_eq!(
-            resolve_profile(&profiles, &[base.clone(), account.clone()], &first, false)
+            resolve_route(&profiles, &[base.clone(), account.clone()], &first, false)
                 .unwrap()
+                .profile
                 .id,
             2
         );
         assert!(
-            resolve_profile(&profiles, &[base.clone(), account.clone()], &second, false).is_none()
+            resolve_route(&profiles, &[base.clone(), account.clone()], &second, false).is_none()
         );
-        assert!(resolve_profile(&profiles, &[base], &first, false).is_none());
+        assert!(resolve_route(&profiles, &[base], &first, false).is_none());
         let conflict = DefaultRule {
             profile_id: 1,
             ..account.clone()
         };
-        assert!(resolve_profile(&profiles, &[account, conflict], &first, false).is_none());
-        assert!(resolve_profile(&profiles, &[], &wrapper(""), false).is_none());
+        assert!(resolve_route(&profiles, &[account, conflict], &first, false).is_none());
+        assert!(resolve_route(&profiles, &[], &wrapper(""), false).is_none());
     }
 }

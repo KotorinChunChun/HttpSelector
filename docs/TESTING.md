@@ -78,6 +78,32 @@ PythonはPATHまたはCodex同梱ランタイム、CargoはPATHまたはユー�
 - 実MSIXの導入・更新を行う必要がある場合は、[導入手順](INSTALL_MSIX.md)の `dev/scripts/install-msix.ps1` を専用環境で明示実行します。通常試験には含めません。
 - Store認証と公開サイトの稼働は、ローカル機能試験とは別の公開・配布検証です。[二拠点配布手順](GITHUB_RELEASE.md)を参照してください。
 
+## 指定URLの安全判定と振り分け
+
+任意のHTTP(S) URLを、架空のプロファイル・ルールを定義したUTF-8のJSONで確認できます。次は同梱の[サンプル設定](../examples/inspect_url.sample.json)を使う例です。
+
+```powershell
+cd C:\develop\KotorinToys	ools\HttpSelector
+$fixturePath = './examples/inspect_url.sample.json'
+
+# ルール2で Edge / 仕事用。先行するルール1の Firefox は利用不可
+cargo run --locked --example inspect_url -- $fixturePath 'https://example.com/work/guide?tenant=demo'
+# 未一致で Chrome / 個人用。同時に偽装名の警告理由を表示
+cargo run --locked --example inspect_url -- $fixturePath 'https://microsfot.com/?token=demo'
+# Shift相当で手動選択
+cargo run --locked --example inspect_url -- $fixturePath 'https://example.com/work/guide' --shift
+```
+
+独自のケースはサンプルJSONをコピーして編集します。
+
+- `profiles` は表示順の配列です。各項目に一意の正の整数 `id`、`browser`（`edge`、`chrome`、`firefox`）、`name` を指定します。`favorite` は省略時OFF、`enabled` と `available` は省略時ONです。
+- `rules` は優先順の配列です。`profile_id` と `pattern` を指定します。`pattern` には既定ルールのワイルドカード形式、または製品が保存したURL部品ルールの文字列を指定できます。`enabled` は省略時ONです。
+- `interruption_enabled` は省略時ON、`approved_domains` は省略時空です。承認の効果は完全一致するホスト名に由来する警告に適用されます。
+
+標準出力のJSONで `risk.requires_confirmation` と `risk.reasons`、`routing.kind`（`rule`、`favorite`、`manual`）を確認します。`rule_id` は設定内の1始まりのルール番号です。自動振り分け先のブラウザーとプロファイル名は `routing.profile` に出ます。手動選択時は `profile` が `null` になります。警告の要否と振り分け先は別々に表示されます。入力エラーは終了コードが非0です。
+
+判定には製品のローカル検査と振り分け処理を使います。指定したJSONを読み取るだけで、通常設定・履歴・ブラウザープロファイルへのアクセス、ブラウザー起動、Quad9通信は行いません。ブラウザー名とプロファイル名は架空の設定から取得し、端末に実在するかは確認しません。コマンド履歴にURLが残る場合があるため、入力には合成URLを使ってください。
+
 ## 個別実行とケース追加
 
 ```powershell
