@@ -25,6 +25,15 @@ struct State {
     approve_domains: bool,
 }
 
+impl State {
+    fn decision(&self) -> Decision {
+        Decision {
+            accepted: self.accepted,
+            approve_domains: self.accepted && self.approve_domains,
+        }
+    }
+}
+
 pub fn confirm(url: &ValidatedUrl, report: &RiskReport) -> bool {
     confirm_with_approval(url, report).accepted
 }
@@ -173,6 +182,11 @@ pub fn confirm_with_approval(url: &ValidatedUrl, report: &RiskReport) -> Decisio
         SetForegroundWindow(window);
         SetFocus(cancel);
     }
+    run_warning_loop(window, proceed);
+    state.decision()
+}
+
+fn run_warning_loop(window: HWND, proceed: HWND) {
     let mut message: MSG = unsafe { std::mem::zeroed() };
     loop {
         let status = unsafe { GetMessageW(&mut message, null_mut(), 0, 0) };
@@ -180,10 +194,7 @@ pub fn confirm_with_approval(url: &ValidatedUrl, report: &RiskReport) -> Decisio
             break;
         }
         // フォーカスが「それでも開く」以外なら、Enterもキャンセルとして扱う。
-        if message.message == WM_KEYDOWN
-            && (message.wParam == VK_ESCAPE_VALUE
-                || (message.wParam == VK_RETURN_VALUE && unsafe { GetFocus() } != proceed))
-        {
+        if should_cancel_key(&message, proceed) {
             unsafe { DestroyWindow(window) };
             continue;
         }
@@ -194,10 +205,12 @@ pub fn confirm_with_approval(url: &ValidatedUrl, report: &RiskReport) -> Decisio
             }
         }
     }
-    Decision {
-        accepted: state.accepted,
-        approve_domains: state.accepted && state.approve_domains,
-    }
+}
+
+fn should_cancel_key(message: &MSG, proceed: HWND) -> bool {
+    message.message == WM_KEYDOWN
+        && (message.wParam == VK_ESCAPE_VALUE
+            || (message.wParam == VK_RETURN_VALUE && unsafe { GetFocus() } != proceed))
 }
 
 const VK_ESCAPE_VALUE: usize = 0x1b;
@@ -246,6 +259,144 @@ unsafe extern "system" fn window_proc(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct WarningFixture {
+        window: common::HiddenTestWindow,
+        state: Box<State>,
+        cancel: HWND,
+        proceed: HWND,
+        edit: HWND,
+    }
+
+    impl WarningFixture {
+        fn new(approval_checked: bool) -> Self {
+            let mut state = Box::new(State {
+                accepted: false,
+                approval: null_mut(),
+                approve_domains: false,
+            });
+            let window = common::HiddenTestWindow::new(
+                Some(window_proc),
+                (&mut *state as *mut State).cast(),
+            );
+            let font = unsafe { GetStockObject(DEFAULT_GUI_FONT) as HFONT };
+            let cancel = common::control(
+                window.0,
+                "BUTTON",
+                "キャンセル",
+                CANCEL_ID as i32,
+                WS_TABSTOP | BS_DEFPUSHBUTTON as u32,
+                font,
+            );
+            let proceed = common::control(
+                window.0,
+                "BUTTON",
+                "それでも開く",
+                CONTINUE_ID as i32,
+                WS_TABSTOP | BS_PUSHBUTTON as u32,
+                font,
+            );
+            state.approval = common::control(
+                window.0,
+                "BUTTON",
+                "名称警告の承認",
+                APPROVE_ID,
+                WS_TABSTOP | BS_AUTOCHECKBOX as u32,
+                font,
+            );
+            let edit = common::edit(window.0, 10, true, true, font);
+            unsafe {
+                SendMessageW(
+                    state.approval,
+                    BM_SETCHECK,
+                    usize::from(approval_checked),
+                    0,
+                );
+            }
+            Self {
+                window,
+                state,
+                cancel,
+                proceed,
+                edit,
+            }
+        }
+
+        fn run(&self, message: u32, value: usize, focus: HWND) -> Decision {
+            unsafe {
+                SetFocus(focus);
+                assert_eq!(GetFocus(), focus);
+                let target = if message == WM_KEYDOWN {
+                    focus
+                } else {
+                    self.window.0
+                };
+                assert_ne!(PostMessageW(target, message, value, 0), 0);
+                // キーが処理されない場合も待ち続けず、期待した判断との不一致で失敗する。
+                if message == WM_KEYDOWN {
+                    assert_ne!(PostMessageW(self.window.0, WM_CLOSE, 0, 0), 0);
+                }
+            }
+            run_warning_loop(self.window.0, self.proceed);
+            assert_eq!(unsafe { IsWindow(self.window.0) }, 0);
+            self.state.decision()
+        }
+    }
+
+    #[test]
+    fn warning_enter_and_escape_cancel_without_approval() {
+        for (key, focus_edit) in [
+            (VK_ESCAPE_VALUE, false),
+            (VK_ESCAPE_VALUE, true),
+            (VK_RETURN_VALUE, false),
+            (VK_RETURN_VALUE, true),
+        ] {
+            let fixture = WarningFixture::new(true);
+            let focus = if focus_edit {
+                fixture.edit
+            } else {
+                fixture.cancel
+            };
+            let decision = fixture.run(WM_KEYDOWN, key, focus);
+            assert!(!decision.accepted);
+            assert!(!decision.approve_domains);
+        }
+    }
+
+    #[test]
+    fn warning_buttons_and_close_preserve_explicit_consent() {
+        for (message, command, checked, accepted, approved) in [
+            (WM_COMMAND, CONTINUE_ID, false, true, false),
+            (WM_COMMAND, CONTINUE_ID, true, true, true),
+            (WM_COMMAND, CANCEL_ID, true, false, false),
+            (WM_CLOSE, 0, true, false, false),
+        ] {
+            let fixture = WarningFixture::new(checked);
+            let decision = fixture.run(message, command, fixture.cancel);
+            assert_eq!(decision.accepted, accepted);
+            assert_eq!(decision.approve_domains, approved);
+        }
+    }
+
+    #[test]
+    fn warning_enter_on_continue_is_left_to_dialog_navigation() {
+        let fixture = WarningFixture::new(true);
+        unsafe { SetFocus(fixture.proceed) };
+        assert_eq!(unsafe { GetFocus() }, fixture.proceed);
+        let message = MSG {
+            hwnd: fixture.proceed,
+            message: WM_KEYDOWN,
+            wParam: VK_RETURN_VALUE,
+            ..unsafe { std::mem::zeroed() }
+        };
+        assert!(!should_cancel_key(&message, fixture.proceed));
+        assert!(!fixture.state.decision().accepted);
+        // 非表示窓ではOSのダイアログ移動を実行できないため、確定通知は別途配送する。
+        let decision = fixture.run(WM_COMMAND, CONTINUE_ID, fixture.proceed);
+        assert!(decision.accepted);
+        assert!(decision.approve_domains);
+    }
+
     #[test]
     fn warning_does_not_allow_bidirectional_text_to_hide_the_host() {
         assert_eq!(visible("a\u{202e}b\n"), "a\\u{202E}b\\u{000A}");

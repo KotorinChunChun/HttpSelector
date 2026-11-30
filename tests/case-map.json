@@ -6,7 +6,7 @@
   {"id":"F05","feature":"ドメイン・パス・クエリ・入れ子URLの保存・正規表現","test_prefixes":["association::tests::","association_ui::tests::","rules::tests::"]},
   {"id":"F06","feature":"Shiftで登録先変更・条件保持・競合拒否","test_prefixes":["session::scenarios::shift_","session::tests::forced_confirmation_"]},
   {"id":"F07","feature":"保存後は開かない・戻る・質問省略","test_prefixes":["session::scenarios::saving_then_back_","session::scenarios::suppression_","association_ui::tests::only_open_button_"]},
-  {"id":"F08","feature":"ローカル危険性検査・承認・キャンセル・承認解除","test_prefixes":["risk_local::tests::","session::scenarios::warning_cancel_","session::scenarios::explicit_domain_","session::scenarios::clearing_approvals_"]},
+  {"id":"F08","feature":"ローカル危険性検査・承認・キャンセル・承認解除","test_prefixes":["risk_local::tests::","risk_ui::tests::","session::scenarios::warning_cancel_","session::scenarios::explicit_domain_","session::scenarios::clearing_approvals_"]},
   {"id":"F09","feature":"Quad9既定OFF・明示ON・ドメインのみ送信・通信失敗","test_prefixes":["risk::tests::","quad9::tests::","session::scenarios::quad9_opt_in_"],"external":"実通信は-LiveQuad9で別実行"},
   {"id":"F10","feature":"履歴の任意保存・伏せ字・失敗時非保存","test_prefixes":["url_pattern::tests::","session::scenarios::enabled_history_","session::scenarios::launch_failure_"]},
   {"id":"F11","feature":"署名付き保存・失敗復元・DB復旧・初回検出・移行","test_prefixes":["integrity::tests::","storage::tests::","session::scenarios::failed_write_","session::scenarios::first_start_","session::scenarios::corrupt_database_"]},

@@ -14,6 +14,7 @@ PythonはPATHまたはCodex同梱ランタイム、CargoはPATHまたはユー�
 - fmt、全Rustターゲットの試験、Clippyの警告拒否。
 - 製品と同じSession、Storage、IntegrityManagerを使う通し試験。プロファイル選択、保存、自動振り分け、警告、起動要求、後着URL、設定保存、DB復旧を検証します。
 - 非表示の実Win32コントロール、ネイティブのメッセージ配送、ツールチップ説明文、キー操作、レイアウト、DPIの試験。
+- 警告画面と同じメッセージ処理で、開く・キャンセル・閉じる・Enter・Esc・ドメイン承認の確定条件を検証します。画面表示やコンピュータユースは不要です。
 - 製品debug EXEを別プロセスで起動し、無表示起動・管理パイプの状態取得・誤PID拒否・正常停止を検証する統合試験。
 - 署名方針、MSIX配布スクリプト、FTPS公開対象の限定・順序・拒否条件の試験。接続・公開はしません。
 - 一括試験を実行するスクリプトの失敗、タイムアウト、JUnit、テスト対応表の整合性の試験。
@@ -108,6 +109,7 @@ cargo run --locked --example inspect_url -- $fixturePath 'https://example.com/wo
 
 ```powershell
 cargo test --locked session::scenarios -- --test-threads=1
+cargo test --locked --lib risk_ui::tests -- --test-threads=1
 cargo test --locked ui_support::tests -- --test-threads=1
 cargo test --locked --all-targets -- --list
 ```
