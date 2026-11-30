@@ -334,7 +334,7 @@ mod tests {
                 assert_ne!(PostMessageW(target, message, value, 0), 0);
                 // キーが処理されない場合も待ち続けず、期待した判断との不一致で失敗する。
                 if message == WM_KEYDOWN {
-                    assert_ne!(PostMessageW(self.window.0, WM_CLOSE, 0, 0), 0);
+                    assert_ne!(PostMessageW(self.window.0, WM_QUIT, 0, 0), 0);
                 }
             }
             run_warning_loop(self.window.0, self.proceed);
