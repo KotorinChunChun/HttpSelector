@@ -83,8 +83,52 @@ pub struct Outcome {
     pub pending_url: Option<ValidatedUrl>,
 }
 
+/// 折りたたみ時の表示と保存条件を同じ解析結果から作る。
+#[derive(Clone, Copy)]
+enum DomainScope {
+    Direct,
+    Relay(usize),
+    Unavailable,
+}
+
+impl DomainScope {
+    fn for_url(url: &ValidatedUrl, parts: &UrlParts) -> Self {
+        if !crate::nested_url::is_teams_link(url) {
+            return Self::Direct;
+        }
+        if crate::nested_url::teams_target(url).is_some()
+            && let Some(index) = parts.nested.iter().position(|(key, _)| key == "url")
+        {
+            return Self::Relay(index);
+        }
+        Self::Unavailable
+    }
+
+    fn target(self, parts: &UrlParts) -> Option<String> {
+        match self {
+            Self::Direct => Some(parts.host.clone()),
+            Self::Relay(index) => Some(format!("{} → {}", parts.host, parts.nested[index].1.host)),
+            Self::Unavailable => None,
+        }
+    }
+
+    fn caption(self, parts: &UrlParts, fits: impl Fn(&str) -> bool) -> String {
+        let (full, short) = match self {
+            Self::Direct => (format!("{} を保存", parts.host), "ドメインを保存"),
+            Self::Relay(index) => (
+                format!("内側の {} を保存", parts.nested[index].1.host),
+                "内側のドメインを保存",
+            ),
+            Self::Unavailable => return "中継先を特定できません".into(),
+        };
+        if fits(&full) { full } else { short.into() }
+    }
+}
+
 struct State<'a> {
     parts: UrlParts,
+    domain_scope: DomainScope,
+    tips: Option<common::Tooltips>,
     selection: Selection,
     profile_name: String,
     original_url: String,
@@ -176,6 +220,8 @@ impl<'a> State<'a> {
         let parts = UrlParts::new(url);
         let selection = parts.defaults();
         Self {
+            domain_scope: DomainScope::for_url(url, &parts),
+            tips: None,
             parts,
             selection,
             profile_name,
@@ -514,6 +560,15 @@ fn create_controls(window: HWND, state: &mut State<'_>) {
     state.open = common::button(window, "開く", OPEN, state.theme.bold);
     state.back = common::button(window, "戻る", BACK, font);
     state.save_domain = common::button(window, "ドメインを保存", SAVE_DOMAIN, font);
+    if !state.locked() {
+        if let Some(target) = state.domain_scope.target(&state.parts) {
+            let mut tips = common::Tooltips::new(window, state.theme.dpi);
+            tips.add(window, state.save_domain, &target);
+            state.tips = Some(tips);
+        } else {
+            unsafe { EnableWindow(state.save_domain, 0) };
+        }
+    }
     state.expand = common::button(window, "▶ 今後の動作を設定", EXPAND, font);
     state.scheme = common::label(window, "http(s)://", font);
     let labels = part_labels(&state.parts);
@@ -630,14 +685,6 @@ fn create_controls(window: HWND, state: &mut State<'_>) {
 }
 
 fn update(state: &State<'_>) {
-    common::set_text(
-        state.save_domain,
-        if state.locked() {
-            "登録先を保存"
-        } else {
-            "ドメインを保存"
-        },
-    );
     unsafe {
         ShowWindow(
             state.save_domain,
@@ -788,14 +835,10 @@ fn command(window: HWND, state: &mut State<'_>, id: i32) {
             let mut quick_selection = None;
             let rule = if id == SAVE_DOMAIN && !state.locked() {
                 let mut selection = state.parts.defaults();
-                if ValidatedUrl::parse(state.original_url.clone())
-                    .is_ok_and(|url| crate::nested_url::is_teams_link(&url))
-                {
-                    for (index, (key, _)) in state.parts.nested.iter().enumerate() {
-                        if key == "url" {
-                            selection.nested[index].host = true;
-                        }
-                    }
+                match state.domain_scope {
+                    DomainScope::Direct => {}
+                    DomainScope::Relay(index) => selection.nested[index].host = true,
+                    DomainScope::Unavailable => return,
                 }
                 let rule = state
                     .parts
@@ -813,12 +856,16 @@ fn command(window: HWND, state: &mut State<'_>, id: i32) {
             });
             match result {
                 Ok(()) => {
+                    let mut message = "保存しました。".to_owned();
                     if let Some(selection) = quick_selection {
+                        if let Some(target) = state.domain_scope.target(&state.parts) {
+                            message = format!("{target} を保存しました。");
+                        }
                         state.selection = selection;
                         state.suppress_prompt = false;
                     }
                     state.expanded = false;
-                    common::set_text(state.status, "保存しました。");
+                    common::set_text(state.status, &message);
                     update(state);
                     state.page.offset = 0;
                     layout(window, state);
@@ -965,17 +1012,31 @@ fn layout(window: HWND, state: &mut State<'_>) {
         .page
         .place(state.back, Bounds::new(margin + 110, y, 90, 36));
     if !state.expanded {
-        if content >= 380 {
+        let available = if content >= 380 {
+            content - 210
+        } else {
+            content
+        };
+        let width_of =
+            |text: &str| common::button_text_width(window, text, state.theme.font, state.theme.dpi);
+        let caption = if state.locked() {
+            "登録先を保存".to_owned()
+        } else {
             state
-                .page
-                .place(state.save_domain, Bounds::new(margin + 210, y, 170, 36));
+                .domain_scope
+                .caption(&state.parts, |s| width_of(s) <= available)
+        };
+        common::set_text(state.save_domain, &caption);
+        let button_width = width_of(&caption).max(170).min(content);
+        let x = if content >= 210 + button_width {
+            margin + 210
         } else {
             y += 46;
-            state.page.place(
-                state.save_domain,
-                Bounds::new(margin, y, 170.min(content), 36),
-            );
-        }
+            margin
+        };
+        state
+            .page
+            .place(state.save_domain, Bounds::new(x, y, button_width, 36));
     }
     y += 52;
     state
@@ -1230,7 +1291,12 @@ mod tests {
             (&mut *state as *mut State<'_>).cast(),
         );
         assert!(!state.expanded);
+        assert_eq!(common::window_text(state.save_domain), "example.com を保存");
         command(window.0, &mut state, SAVE_DOMAIN);
+        assert_eq!(
+            common::window_text(state.status),
+            "example.com を保存しました。"
+        );
         assert!(!state.expanded);
         assert_eq!(state.action, Action::Back);
         assert_ne!(unsafe { IsWindow(window.0) }, 0);
@@ -1280,9 +1346,70 @@ mod tests {
             Some(window_proc),
             (&mut *state as *mut State<'_>).cast(),
         );
+        assert_eq!(
+            common::window_text(state.save_domain),
+            "内側の example.sharepoint.com を保存"
+        );
         command(window.0, &mut state, SAVE_DOMAIN);
-        assert!(common::window_text(state.status).contains("保存しました"));
+        assert_eq!(
+            common::window_text(state.status),
+            format!(
+                "{} → example.sharepoint.com を保存しました。",
+                crate::nested_url::TEAMS_WRAPPER_HOST
+            )
+        );
         assert!(!state.expanded);
+    }
+
+    #[test]
+    fn quick_save_limits_the_caption_and_never_falls_back_to_the_relay() {
+        let long = format!(
+            "{}.{}.{}.example",
+            "a".repeat(60),
+            "b".repeat(60),
+            "c".repeat(60)
+        );
+        let url = ValidatedUrl::parse(format!("https://{long}:8443/p?token=secret")).unwrap();
+        let mut save =
+            |_: &StoredRule| -> anyhow::Result<()> { panic!("保存は呼ばれない") };
+        let mut state = Box::new(State::new(&url, "Chrome / テスト".into(), &mut save));
+        let _window = common::HiddenTestWindow::new(
+            Some(window_proc),
+            (&mut *state as *mut State<'_>).cast(),
+        );
+        assert_eq!(common::window_text(state.save_domain), "ドメインを保存");
+        assert!(state.tips.as_ref().unwrap().contains(state.save_domain));
+        assert_eq!(
+            state.domain_scope.target(&state.parts).unwrap(),
+            format!("{long}:8443")
+        );
+
+        let wrapped = ValidatedUrl::parse(format!(
+            "{}?url=https%3A%2F%2Ftenant.example%2F",
+            crate::nested_url::TEAMS_WRAPPER_URL
+        ))
+        .unwrap();
+        let duplicate =
+            ValidatedUrl::parse(format!("{}&url=https://other.example", wrapped.original()))
+                .unwrap();
+        let mut reject = |_: &StoredRule| -> anyhow::Result<()> {
+            panic!("中継元だけで保存してはいけない")
+        };
+        let mut invalid = Box::new(State::new(&duplicate, "Edge / テスト".into(), &mut reject));
+        let window = common::HiddenTestWindow::new(
+            Some(window_proc),
+            (&mut *invalid as *mut State<'_>).cast(),
+        );
+        assert_eq!(
+            unsafe {
+                windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(
+                    invalid.save_domain,
+                )
+            },
+            0
+        );
+        command(window.0, &mut invalid, SAVE_DOMAIN);
+        assert!(common::window_text(invalid.status).is_empty());
     }
 
     #[test]
