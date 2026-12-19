@@ -104,6 +104,8 @@ struct UiState {
     refresh: HWND,
     default_rule: HWND,
     status: HWND,
+    received_host: Option<String>,
+    inner_host: Option<String>,
     original_edit: HWND,
     preview_edit: HWND,
     escape_hold_duration_tenths: u32,
@@ -151,6 +153,8 @@ impl UiState {
             refresh: null_mut(),
             default_rule: null_mut(),
             status: null_mut(),
+            received_host: None,
+            inner_host: None,
             original_edit: null_mut(),
             preview_edit: null_mut(),
             escape_hold_duration_tenths,
@@ -843,6 +847,28 @@ fn layout_controls(window: HWND, state: &mut UiState) {
         state.theme.dpi,
     );
     let layout = SelectorLayout::with_windows_width(width, &state.filtered_indices, windows_width);
+    // 長いホストの先頭だけが見えると別のドメインと誤認しやすいため末尾を残す。
+    for (index, label, host) in [
+        (3, "受信したURL", state.received_host.as_deref()),
+        (5, "デコード表示（確認専用）", state.inner_host.as_deref()),
+    ] {
+        let caption = match host {
+            Some(host) => host_caption(
+                if index == 3 {
+                    label
+                } else {
+                    "デコード表示（中継先）"
+                },
+                host,
+                |s| {
+                    common::button_text_width(window, s, state.theme.bold, state.theme.dpi)
+                        <= width - 48
+                },
+            ),
+            None => label.to_owned(),
+        };
+        common::set_text(state.fixed[index], &caption);
+    }
     for (control, rect) in state.fixed.iter().zip(&layout.fixed) {
         state.page.place(*control, *rect);
     }
@@ -879,7 +905,32 @@ fn refresh_status(state: &UiState) {
     common::set_text(state.status, &status);
 }
 
+fn host_caption(label: &str, host: &str, fits: impl Fn(&str) -> bool) -> String {
+    let full = format!("{label}　{host}");
+    if fits(&full) {
+        return full;
+    }
+    // URLのホストはASCII表記。長過ぎる入力でも計測回数を制限する。
+    let mut count = host.len().min(128);
+    while count > 0 {
+        let caption = format!("{label}　…{}", &host[host.len() - count..]);
+        if fits(&caption) {
+            return caption;
+        }
+        count = count * 3 / 4;
+    }
+    label.to_owned()
+}
+
 fn refresh_url(window: HWND, state: &mut UiState) {
+    let host = |url: &ValidatedUrl| url.parsed().host_str().map(str::to_owned);
+    state.received_host = state.url.as_ref().and_then(host);
+    state.inner_host = state
+        .url
+        .as_ref()
+        .and_then(crate::nested_url::teams_target)
+        .as_ref()
+        .and_then(host);
     common::set_text(
         state.original_edit,
         state
@@ -1323,6 +1374,54 @@ const fn high_word(value: usize) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_headings_distinguish_received_and_validated_inner_hosts() {
+        let wrapped = ValidatedUrl::parse(format!(
+            "{}?url=https%3A%2F%2Ftenant.example%2Fa%3Fcode%3Dsynthetic",
+            crate::nested_url::TEAMS_WRAPPER_URL
+        ))
+        .unwrap();
+        let mut state = Box::new(UiState::new(
+            Some(wrapped.clone()),
+            vec![],
+            0,
+            true,
+            None,
+            true,
+        ));
+        let window =
+            common::HiddenTestWindow::new(Some(window_proc), (&mut *state as *mut UiState).cast());
+        assert_eq!(
+            state.received_host.as_deref(),
+            Some(crate::nested_url::TEAMS_WRAPPER_HOST)
+        );
+        assert_eq!(state.inner_host.as_deref(), Some("tenant.example"));
+        assert!(common::window_text(state.fixed[5]).ends_with("tenant.example"));
+        assert_eq!(common::window_text(state.original_edit), wrapped.original());
+        assert_eq!(
+            common::window_text(state.preview_edit),
+            wrapped.decoded_preview()
+        );
+        for url in [
+            format!("{}&url=https://other.example", wrapped.original()),
+            "https://relay.example/?url=https://other.example".into(),
+            "https://name.example@actual.example/".into(),
+        ] {
+            state.url = Some(ValidatedUrl::parse(url).unwrap());
+            refresh_url(window.0, &mut state);
+            assert_eq!(
+                common::window_text(state.fixed[5]),
+                "デコード表示（確認専用）"
+            );
+        }
+        assert_eq!(state.received_host.as_deref(), Some("actual.example"));
+        assert!(
+            host_caption("URL", "brand.example.very.long.actual.example", |s| s.len()
+                <= 24)
+            .ends_with("actual.example")
+        );
+    }
 
     #[test]
     fn pin_and_interruption_controls_return_selected_actions() {
