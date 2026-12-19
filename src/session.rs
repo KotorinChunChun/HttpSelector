@@ -237,19 +237,26 @@ impl<'a, H: SessionHost> Session<'a, H> {
         selected_url: Option<ValidatedUrl>,
     ) -> anyhow::Result<Flow> {
         let (storage, integrity) = (self.storage, self.integrity);
-        let profile = storage
-            .find_profile(profile_id)?
+        let profiles = storage.load_all_profiles()?;
+        let profile = profiles
+            .iter()
+            .find(|p| p.id == profile_id)
             .context("選択したプロファイルが見つかりません")?;
         let url = selected_url
             .as_ref()
             .context("開くURLが指定されていません")?;
         let mut replacements = replacement_candidates(storage, url)?;
         let mut pending_url = None;
-        let launched = open_profile(&profile, url, storage, integrity, self.host, || {
+        let launched = open_profile(profile, url, storage, integrity, self.host, || {
+            // 確認画面だけに渡すコピー。起動・設定・履歴には元のプロファイルを使用する。
+            let mut display = profile.clone();
+            if let Some(hint) = crate::ui::choice_hint(profile, &profiles) {
+                display.alias_name = format!("{}（{hint}）", profile.display_name());
+            }
             confirm_association(
                 storage,
                 integrity,
-                &profile,
+                &display,
                 url,
                 &mut replacements,
                 &mut pending_url,

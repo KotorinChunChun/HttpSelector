@@ -25,6 +25,14 @@ impl BrowserType {
         }
     }
 
+    pub(crate) const fn short_name(self) -> &'static str {
+        match self {
+            Self::Edge => "Edge",
+            Self::Chrome => "Chrome",
+            Self::Firefox => "Firefox",
+        }
+    }
+
     pub const fn icon_glyph(self) -> &'static str {
         match self {
             Self::Edge => "🔵",

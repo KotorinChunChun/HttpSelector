@@ -2,7 +2,7 @@
 use crate::{
     app_title::WindowTitle,
     association::{Selection, StoredRule, UrlParts},
-    model::{BrowserType, Profile},
+    model::Profile,
     ui_support::{self as common, Bounds, Page, Theme},
     url_input::ValidatedUrl,
 };
@@ -255,11 +255,7 @@ fn code_font(dpi: u32) -> HFONT {
 }
 
 pub fn profile_label(profile: &Profile) -> String {
-    let browser = match profile.browser_type {
-        BrowserType::Chrome => "Chrome",
-        BrowserType::Edge => "Edge",
-        BrowserType::Firefox => "Firefox",
-    };
+    let browser = profile.browser_type.short_name();
     format!("{browser} / {}", profile.display_name())
 }
 

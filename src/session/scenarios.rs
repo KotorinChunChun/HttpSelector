@@ -33,6 +33,7 @@ struct ScriptedHost {
     selections: RefCell<VecDeque<SelectorResult>>,
     inputs: RefCell<Vec<SelectorInput>>,
     associations: RefCell<VecDeque<AssociationStep>>,
+    confirmation_labels: RefCell<Vec<String>>,
     presets: RefCell<Vec<Option<DefaultRule>>>,
     settings: RefCell<VecDeque<SettingsAction>>,
     edit_settings: Cell<bool>,
@@ -58,6 +59,7 @@ impl Default for ScriptedHost {
             selections: Default::default(),
             inputs: Default::default(),
             associations: Default::default(),
+            confirmation_labels: Default::default(),
             presets: Default::default(),
             settings: Default::default(),
             edit_settings: Cell::new(false),
@@ -139,10 +141,13 @@ impl SessionHost for ScriptedHost {
     fn association(
         &self,
         _: &ValidatedUrl,
-        _: &Profile,
+        profile: &Profile,
         existing: Option<&DefaultRule>,
         save: &mut SaveAssociation<'_>,
     ) -> anyhow::Result<association_ui::Outcome> {
+        self.confirmation_labels
+            .borrow_mut()
+            .push(association_ui::profile_label(profile));
         self.presets.borrow_mut().push(existing.cloned());
         let step = self
             .associations
@@ -359,6 +364,32 @@ fn interruption_off_prefers_rule_and_shows_selector_if_no_available_favorite() {
         }
     }
 }
+#[test]
+fn duplicate_profile_hint_reaches_confirmation_without_changing_storage_or_launch() {
+    let f = Fixture::new();
+    let h = ScriptedHost::default();
+    let u = url("https://example.com/a");
+    f.update(|| {
+        for mut p in f.storage.load_all_profiles()? {
+            if p.browser_type == BrowserType::Edge {
+                p.alias_name = "仕事".into();
+                f.storage.save_profile(&p)?;
+            }
+        }
+        Ok(())
+    });
+    let before = f.storage.load_all_profiles().unwrap();
+    select(&h, 1, &u);
+    h.associations
+        .borrow_mut()
+        .push_back(AssociationStep::open());
+    f.run(&h, Some(u));
+    assert_eq!(*h.confirmation_labels.borrow(), ["Edge / 仕事（#1）"]);
+    assert_eq!(h.launches.borrow()[0].0, 1);
+    assert_eq!(f.storage.load_all_profiles().unwrap(), before);
+    assert_eq!(f.history_count(), 0);
+}
+
 #[test]
 fn saving_then_back_keeps_rule_but_never_launches_and_keeps_selection() {
     let f = Fixture::new();

@@ -87,6 +87,7 @@ struct UiState {
     url: Option<ValidatedUrl>,
     profiles: Vec<Profile>,
     filtered_indices: Vec<Option<usize>>,
+    browser_labels: Vec<String>,
     profile_buttons: Vec<HWND>,
     loaded_bitmaps: HashMap<String, HBITMAP>,
     theme: Theme,
@@ -126,6 +127,19 @@ impl UiState {
         interruption_enabled: bool,
     ) -> Self {
         let filtered_indices = profile_slots(&profiles);
+        let browser_labels = filtered_indices
+            .iter()
+            .map(|index| {
+                let Some(index) = index else {
+                    return String::new();
+                };
+                let profile = &profiles[*index];
+                match choice_hint(profile, &profiles) {
+                    Some(hint) => format!("{} · {hint}", profile.browser_type.short_name()),
+                    None => profile.browser_type.display_name().to_owned(),
+                }
+            })
+            .collect();
         let focused_profile = filtered_indices
             .iter()
             .flatten()
@@ -136,6 +150,7 @@ impl UiState {
             url,
             profiles,
             filtered_indices,
+            browser_labels,
             profile_buttons: Vec::new(),
             loaded_bitmaps: HashMap::new(),
             theme: Theme::new(96),
@@ -990,7 +1005,7 @@ fn refresh_tiles(window: HWND, state: &mut UiState) {
                 &format!(
                     "{} | {} | {}",
                     tile_title(profile, slot == 0 && profile.favorite),
-                    profile.browser_type.display_name(),
+                    state.browser_labels[slot],
                     profile.comment
                 ),
             );
@@ -1126,7 +1141,7 @@ fn draw_tile(state: &UiState, item: &DRAWITEMSTRUCT) {
         );
         common::draw_text(
             dc,
-            profile.browser_type.display_name(),
+            &state.browser_labels[slot],
             text_rect(38, 22),
             state.theme.font,
             common::ACCENT,
@@ -1279,6 +1294,43 @@ fn handle_navigation_message(window: HWND, pointer: *mut UiState, message: &MSG)
         return true;
     }
     false
+}
+
+/// 選択できる同一ブラウザーの同名タイルだけを区別する。表示順は識別に使わない。
+pub(crate) fn choice_hint(profile: &Profile, profiles: &[Profile]) -> Option<String> {
+    let mut others = profile_slots(profiles)
+        .into_iter()
+        .flatten()
+        .map(|index| &profiles[index])
+        .filter(|other| {
+            other.id != profile.id
+                && other.browser_type == profile.browser_type
+                && other
+                    .display_name()
+                    .trim()
+                    .eq_ignore_ascii_case(profile.display_name().trim())
+        });
+    let first = others.next()?;
+    if profile.is_guest() {
+        return Some("ゲスト".into());
+    }
+    let name = profile.detected_name.trim();
+    // 検出名が長い、重複、メールアドレスやパスの可能性がある場合はローカルの番号だけを使う。
+    let usable = !name.is_empty()
+        && name.chars().count() <= 6
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '_' | '-'))
+        && !name.eq_ignore_ascii_case(profile.display_name().trim())
+        && name != "ゲスト"
+        && !std::iter::once(first)
+            .chain(others)
+            .any(|other| other.detected_name.trim().eq_ignore_ascii_case(name));
+    Some(if usable {
+        name.to_owned()
+    } else {
+        format!("#{}", profile.id)
+    })
 }
 
 /// 先頭のお気に入り枠と後続の通常枠へ、選択可能なプロファイルの添字を割り当てる。
@@ -1666,6 +1718,47 @@ mod tests {
             SendMessageW(window.0, WM_COMMAND, ID_RULE_LIST as usize, 0);
         }
         assert_eq!(state.result, SelectorResult::RuleList { url: Some(url) });
+    }
+
+    #[test]
+    fn duplicate_names_are_distinguished_only_among_visible_choices() {
+        let mut a = profile(1, true);
+        a.alias_name = "仕事".into();
+        a.detected_name = "営業".into();
+        let mut b = profile(2, false);
+        b.alias_name = a.alias_name.clone();
+        b.detected_name = "a@b.c".into();
+        let mut state = Box::new(UiState::new(
+            None,
+            vec![a.clone(), b.clone()],
+            0,
+            true,
+            None,
+            true,
+        ));
+        let _window =
+            common::HiddenTestWindow::new(Some(window_proc), (&mut *state as *mut UiState).cast());
+        assert!(
+            common::window_text(state.profile_buttons[0]).contains("既定 · 仕事 | Edge · 営業")
+        );
+        let second = common::window_text(state.profile_buttons[MAX_FAVORITE_PROFILES]);
+        assert!(second.contains("仕事 | Edge · #2"));
+        assert!(!second.contains('@'));
+        b.detected_name = a.detected_name.clone();
+        assert_eq!(
+            choice_hint(&a, &[b.clone(), a.clone()]).as_deref(),
+            Some("#1")
+        );
+        b.profile_id = crate::model::GUEST_PROFILE_ID.into();
+        assert_eq!(
+            choice_hint(&b, &[a.clone(), b.clone()]).as_deref(),
+            Some("ゲスト")
+        );
+        b.available = false;
+        assert_eq!(choice_hint(&a, &[a.clone(), b.clone()]), None);
+        b.available = true;
+        b.browser_type = BrowserType::Chrome;
+        assert_eq!(choice_hint(&a, &[a.clone(), b]), None);
     }
 
     #[test]
