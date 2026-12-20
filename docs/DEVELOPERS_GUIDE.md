@@ -135,7 +135,7 @@ Settings.risk_approved_domainsへ完全一致のASCIIホスト名をJSON配列�
 
 ## 関連付け方針
 
-`installer.iss`はRegisteredApplicationsとURLAssociationsへHttpSelectorを候補登録します。Windowsの既定値は変更しません。利用者がWindows設定からhttpとhttpsを選択します。
+単体版EXEの生成には `dev/scripts/release-HttpSelector.ps1` を使い、`tool.json` の版をコンパイラーに渡します。Inno Setup 7を使う場合は `-CompilerPath` に `ISCC.exe` のパスを指定します。出力名は `HttpSelector-Standalone-<版>-Setup.exe` です。KotorinToys管理用は既存のMSIX名を維持します。`installer.iss`はRegisteredApplicationsとURLAssociationsへHttpSelectorを候補登録します。Windowsの既定値は変更しません。利用者がWindows設定からhttpとhttpsを選択します。
 
 MSIX版は `packaging/AppxManifest.xml.template` の `uap3:Protocol` 宣言で候補登録します。既定アプリを強制変更するレジストリ操作は行いません。
 

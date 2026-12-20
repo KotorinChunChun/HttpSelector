@@ -1,5 +1,7 @@
 #define AppName "HttpSelector"
-#define AppVersion "0.0.1"
+#ifndef AppVersion
+  #error AppVersion is required (see dev/scripts/release-HttpSelector.ps1)
+#endif
 #define AppPublisher "HttpSelector"
 #define AppExeName "HttpSelector.exe"
 
@@ -14,7 +16,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=release
-OutputBaseFilename={#AppName}_v{#AppVersion}_Setup
+OutputBaseFilename={#AppName}-Standalone-{#AppVersion}-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
