@@ -573,26 +573,25 @@ unsafe extern "system" fn window_proc(
             ]
             .contains(&notification)
                 && (ID_PROFILE_BASE..ID_PROFILE_BASE + MAX_TILES as i32).contains(&id)
+                && let Some(index) = state.filtered_indices[(id - ID_PROFILE_BASE) as usize]
             {
-                if let Some(index) = state.filtered_indices[(id - ID_PROFILE_BASE) as usize] {
-                    state.focused_profile = Some(index);
-                    let should_open = if state.open_profile_on_double_click {
-                        notification == BN_DOUBLECLICKED as u16
-                    } else {
-                        notification == BN_CLICKED as u16
+                state.focused_profile = Some(index);
+                let should_open = if state.open_profile_on_double_click {
+                    notification == BN_DOUBLECLICKED as u16
+                } else {
+                    notification == BN_CLICKED as u16
+                };
+                if should_open && state.url.is_some() {
+                    state.result = SelectorResult::Profile {
+                        profile_id: state.profiles[index].id,
+                        url: state.url.clone(),
                     };
-                    if should_open && state.url.is_some() {
-                        state.result = SelectorResult::Profile {
-                            profile_id: state.profiles[index].id,
-                            url: state.url.clone(),
-                        };
-                        common::release_topmost(window);
-                        unsafe {
-                            DestroyWindow(window);
-                        }
-                    } else {
-                        refresh_selection_visuals(state);
+                    common::release_topmost(window);
+                    unsafe {
+                        DestroyWindow(window);
                     }
+                } else {
+                    refresh_selection_visuals(state);
                 }
             }
             0

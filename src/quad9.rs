@@ -483,7 +483,7 @@ mod transport {
                 null_mut(),
             )
         })?;
-        if byte_length % 2 != 0 || byte_length as usize > size_of_val(&value) {
+        if !byte_length.is_multiple_of(2) || byte_length as usize > size_of_val(&value) {
             return Err("Quad9のHTTPヘッダーが不正です。".into());
         }
         let length = value

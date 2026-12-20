@@ -113,10 +113,10 @@ impl Shared {
     }
 
     fn complete(&self, token: usize, result: UiResult) {
-        if let Some(pending) = self.pending.lock().unwrap().remove(&token) {
-            if Instant::now() < pending.deadline {
-                let _ = pending.sender.send(result);
-            }
+        if let Some(pending) = self.pending.lock().unwrap().remove(&token)
+            && Instant::now() < pending.deadline
+        {
+            let _ = pending.sender.send(result);
         }
     }
 

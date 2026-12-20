@@ -42,6 +42,12 @@ fn main() -> anyhow::Result<()> {
             })
             .collect()
     };
+    if args.iter().any(|arg| arg == "--duplicates") && profiles.len() >= 4 {
+        for (index, name) in [(0, "営業"), (3, "開発")] {
+            profiles[index].alias_name = "仕事用".into();
+            profiles[index].detected_name = name.into();
+        }
+    }
     if args.iter().any(|arg| arg == "--guests") && profiles.len() >= 7 {
         for (index, browser_type) in [(5, BrowserType::Chrome), (6, BrowserType::Edge)] {
             let profile = &mut profiles[index];
@@ -113,6 +119,12 @@ fn main() -> anyhow::Result<()> {
     } else {
         let url = if args.iter().any(|arg| arg == "--no-url") {
             None
+        } else if args.iter().any(|arg| arg == "--duplicates") {
+            let mut relay = url::Url::parse(http_selector::nested_url::TEAMS_WRAPPER_URL)?;
+            relay
+                .query_pairs_mut()
+                .append_pair("url", "https://tenant.example/docs/sample.pdf");
+            Some(ValidatedUrl::parse(relay.to_string())?)
         } else {
             Some(ValidatedUrl::parse(
                 "https://example.com/projects/%E9%96%8B%E7%99%BA/details?message=long%20URL%20preview&environment=testing#section",

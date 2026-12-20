@@ -408,24 +408,23 @@ unsafe extern "system" fn window_proc(
                 state.dirty = true;
                 persist_settings(window, state);
             } else if id == ID_TEST_PROFILE && notification == BN_CLICKED as u16 {
-                if persist_settings(window, state) {
-                    if let Some(profile) = state
+                if persist_settings(window, state)
+                    && let Some(profile) = state
                         .selected
                         .and_then(|index| state.profiles.get(index))
                         .cloned()
-                    {
-                        let result = state
-                            .on_test
-                            .as_mut()
-                            .map_or(Ok(()), |callback| callback(&profile));
-                        common::set_text(
-                            state.status,
-                            &match result {
-                                Ok(()) => "選択したプロファイルを試しに開きました。".to_owned(),
-                                Err(error) => format!("試し起動できません: {error:#}"),
-                            },
-                        );
-                    }
+                {
+                    let result = state
+                        .on_test
+                        .as_mut()
+                        .map_or(Ok(()), |callback| callback(&profile));
+                    common::set_text(
+                        state.status,
+                        &match result {
+                            Ok(()) => "選択したプロファイルを試しに開きました。".to_owned(),
+                            Err(error) => format!("試し起動できません: {error:#}"),
+                        },
+                    );
                 }
             } else if matches!(id, ID_CLOSE | ID_RESCAN | ID_CLEAR_APPROVALS)
                 && notification == BN_CLICKED as u16
